@@ -1,19 +1,20 @@
-# IAM Least-Privilege Lab (Terraform) — by Pantelis
+# IAM Least-Privilege Lab (Terraform)
 
-> Why I built this  
-As a cloud engineering student, I wanted a project that *proves* I understand IAM beyond theory. This repo creates three realistic personas (Developer, Security Auditor, Limited Admin) and shows how a single overly-broad policy can be dangerous — and how to fix it with least privilege and explicit denies.
+> I wanted a project that *proves* I understand IAM beyond theory. This repo creates three realistic personas — Developer, Security Auditor, Limited Admin — and shows how a single overly-broad policy can be dangerous, and how to fix it with least privilege and explicit denies.
 
 ## What this demonstrates
-- Principle of **Least Privilege** in practice  
-- **Bad vs Good** policies (and why `"Action":"*","Resource":"*"` is harmful)  
-- **Explicit Deny** guardrails that protect CloudTrail/Billing/IAM  
-- Hands-on testing with the AWS CLI (expected FAILs included)
 
-## Architecture (simple)
+- Principle of **least privilege** in practice
+- **Bad vs good** policies — and why `"Action":"*","Resource":"*"` is harmful
+- **Explicit deny** guardrails that protect CloudTrail, Billing, and IAM
+- Hands-on CLI testing with expected FAILs included
+
+## Architecture
+
 - S3 bucket (scoped dev access)
 - IAM groups: `developers`, `auditors`, `limited-admins`
 - IAM users for testing: `dev_user`, `auditor_user`, `limited_admin_user`
-- Policies: custom least-privilege, plus explicit deny guardrails for admin
+- Policies: custom least-privilege, plus explicit deny guardrails for admin actions
 
 ```mermaid
 flowchart LR
@@ -29,78 +30,98 @@ flowchart LR
   end
 ```
 
-## How to deploy
+---
 
-**Note:** Costs are minimal (IAM free, S3 pennies), but destroy when done.
+## Deploy
 
 ### Prerequisites
+
 - AWS account + AWS CLI installed
 - Terraform >= 1.5
-- An AWS profile configured (e.g. default)
+- AWS profile configured
 
-### Quick Deploy
 ```bash
-./deploy.sh
+git clone https://github.com/pantelovich/iam-least-privilege-lab.git
+cd iam-least-privilege-lab
 ```
 
-### Manual Deploy
 ```bash
+# Quick deploy
+./deploy.sh
+
+# Or manually
 cd infra
 terraform init
 terraform apply -auto-approve
 ```
 
-### Outputs to note
-- `app_bucket_name` — bucket the Dev is allowed to use
+Note the `app_bucket_name` output — you'll need it for testing.
 
-## How I tested permissions (with expected outcomes)
+---
 
-I created profiles tied to each test user's access keys in `~/.aws/credentials`: `dev`, `auditor`, `limadmin`.
+## Testing permissions
 
-### Developer (should access only the app bucket, no IAM):
+Each test user's access keys are configured as named AWS profiles (`dev`, `auditor`, `limadmin`) in `~/.aws/credentials`.
+
+### Developer — app bucket only, no IAM
+
 ```bash
-AWS_PROFILE=dev aws s3 ls               # should list buckets? FAILED (denied)
-AWS_PROFILE=dev aws s3 ls s3://<app-bucket>   # SUCCESS allowed
-AWS_PROFILE=dev aws s3 cp README.md s3://<app-bucket>/test.txt  # SUCCESS allowed
-AWS_PROFILE=dev aws iam list-users      # FAILED AccessDenied
+AWS_PROFILE=dev aws s3 ls                                        # FAILED — denied
+AWS_PROFILE=dev aws s3 ls s3://<app-bucket>                      # SUCCESS
+AWS_PROFILE=dev aws s3 cp README.md s3://<app-bucket>/test.txt   # SUCCESS
+AWS_PROFILE=dev aws iam list-users                               # FAILED — AccessDenied
 ```
 
-### Security Auditor (read-only, good visibility; no writes):
+### Security Auditor — read-only, no writes
+
 ```bash
-AWS_PROFILE=auditor aws ec2 describe-instances        # SUCCESS allowed
-AWS_PROFILE=auditor aws s3 cp README.md s3://<app-bucket>/x    # FAILED denied (write)
-AWS_PROFILE=auditor aws cloudtrail describe-trails    # SUCCESS allowed
-AWS_PROFILE=auditor aws iam create-user --user-name temp  # FAILED denied
+AWS_PROFILE=auditor aws ec2 describe-instances                   # SUCCESS
+AWS_PROFILE=auditor aws s3 cp README.md s3://<app-bucket>/x      # FAILED — write denied
+AWS_PROFILE=auditor aws cloudtrail describe-trails               # SUCCESS
+AWS_PROFILE=auditor aws iam create-user --user-name temp         # FAILED — denied
 ```
 
-### Limited Admin (compute/db admin, but protected guardrails):
+### Limited Admin — compute and DB, but guardrails hold
+
 ```bash
-AWS_PROFILE=limadmin aws ec2 run-instances --image-id ami-123... --count 1 --instance-type t3.micro  # SUCCESS allowed
-AWS_PROFILE=limadmin aws rds describe-db-instances   # SUCCESS allowed
-AWS_PROFILE=limadmin aws iam list-users              # FAILED denied
-AWS_PROFILE=limadmin aws cloudtrail stop-logging --name <trail> # FAILED EXPLICITLY DENIED
-AWS_PROFILE=limadmin aws ce get-cost-and-usage --time-period Start=...,End=... # FAILED billing denied
+AWS_PROFILE=limadmin aws ec2 run-instances --image-id ami-123... --count 1 --instance-type t3.micro  # SUCCESS
+AWS_PROFILE=limadmin aws rds describe-db-instances               # SUCCESS
+AWS_PROFILE=limadmin aws iam list-users                          # FAILED — denied
+AWS_PROFILE=limadmin aws cloudtrail stop-logging --name <trail>  # FAILED — EXPLICIT DENY
+AWS_PROFILE=limadmin aws ce get-cost-and-usage ...               # FAILED — billing denied
 ```
 
-## Automated Testing
-
-Use the provided test script to verify all permissions:
+### Automated test script
 
 ```bash
 ./test-permissions.sh $(cd infra && terraform output -raw app_bucket_name)
 ```
 
-## What I learned
-- Explicit deny beats allow. One deny policy can save you from accidents.
-- Scoping resources (ARNs) forces me to think about what exactly the role needs.
-- Bundling groups + policies is cleaner than attaching policies directly to users.
-
-## Cleanup
-```bash
-cd infra
-terraform destroy -auto-approve
-```
+---
 
 ## Notes
-- I intentionally include a `BAD-wildcard-admin.json` to show what not to do. It is not attached.
-- For screenshots: I captured CLI AccessDenied errors and IAM Policy Summaries to prove least-privilege working.
+
+- `BAD-wildcard-admin.json` is included intentionally to show what not to do — it is never attached
+- CLI `AccessDenied` errors and IAM Policy Summaries are captured in `/docs` to prove least privilege working
+
+---
+
+## Cleanup
+
+```bash
+cd infra && terraform destroy -auto-approve
+```
+
+---
+
+## Next Steps
+
+- Add permission boundaries to limit what admins can delegate
+- Extend with Service Control Policies for AWS Organisations
+- Add automated policy linting with `cfn-policy-validator` or `access-analyser`
+
+---
+
+## Licence
+
+MIT — see [LICENSE](LICENSE) for details.
